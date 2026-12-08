@@ -43,3 +43,12 @@ services:
       - "127.0.0.1:3012:3012"
     environment:
       - PORT=3012
+
+  taxi:
+    build: ./taxi
+    container_name: wandr-taxi
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3013:3013"
+    environment:
+      - PORT=3013

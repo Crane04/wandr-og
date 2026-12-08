@@ -353,11 +353,12 @@ function connect() {
     if (m.type === 'room-created') {
       try { localStorage.setItem(ROOM_KEY, m.room); } catch {}
       $('#code').textContent = m.room;
-      const host = location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? m.ip + ':' + m.port : location.host;
+      const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      const host = local ? m.ip + ':' + m.port : location.host;
       $('#url').textContent = `${host}/controller.html`;
       try {
         const qr = window.qrcode(0, 'M');
-        qr.addData(`http://${host}/controller.html?room=${m.room}`); qr.make();
+        qr.addData(`${local ? 'http:' : location.protocol}//${host}/controller.html?room=${m.room}`); qr.make();
         $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
       } catch (e) { /* qr optional */ }
     } else if (m.type === 'player-joined') {
