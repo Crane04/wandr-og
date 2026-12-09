@@ -318,9 +318,13 @@ window.addEventListener('pointerdown', () => sfx.unlock());
 
 // ---------------------------------------------------------------- physical gamepad (Xbox / PlayStation / any "standard" pad)
 // Mirrors the phone: left stick (or d-pad) steers, stick forward drives, stick back reverses;
-// RT gas and LT reverse are analog; A/× gas, X/□ brake, B/○ drift, Y/△ nitro, RB drift, LB nitro,
+// RT gas and LT reverse are analog; □ (X) gas, × (A) brake, ○ (B) drift, △ (Y) nitro, RB drift, LB nitro,
 // stick clicks honk, START starts / pauses, BACK/SELECT returns to the lobby when paused or after a shift.
-const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+// Face buttons by position. Only a pad the browser recognises (mapping 'standard') uses the W3C
+// bottom/right/left/top order 0/1/2/3; many PS-layout pads (DualShock clones) fall back to raw HID order,
+// [△, ○, ×, □], same as the racing game handles.
+const FACE_STD = { BOTTOM: 0, RIGHT: 1, LEFT: 2, TOP: 3 }, FACE_RAW = { BOTTOM: 2, RIGHT: 1, LEFT: 3, TOP: 0 };
+const GP = { LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const gp = { steer: 0, gas: 0, brake: 0, reverse: 0, boost: false, drift: false, prev: [], index: null };
 function clearGp() { Object.assign(gp, { steer: 0, gas: 0, brake: 0, reverse: 0, boost: false, drift: false }); }
 function setPadState() {
@@ -341,6 +345,7 @@ function pollGamepad() {
     if (!g) return;
     gp.index = g.index; gp.prev = g.buttons.map((x) => x.pressed); setPadState();
   }
+  const F = g.mapping === 'standard' ? FACE_STD : FACE_RAW;
   const btn = (i) => g.buttons[i] || { pressed: false, value: 0 };
   const on = (i) => btn(i).pressed;
   const val = (i) => (btn(i).value > 0.06 ? btn(i).value : on(i) ? 1 : 0);   // analog triggers
@@ -348,16 +353,16 @@ function pollGamepad() {
   const dx = (on(GP.RIGHT) ? 1 : 0) - (on(GP.LEFT) ? 1 : 0);
   const sx = Math.abs(ax) < 0.15 ? 0 : Math.sign(ax) * Math.min(1, (Math.abs(ax) - 0.15) / 0.75);
   gp.steer = dx || sx;
-  gp.gas = Math.max(val(GP.RT), on(GP.A) || on(GP.UP) || ay < -0.5 ? 1 : 0);
+  gp.gas = Math.max(val(GP.RT), on(F.LEFT) || on(GP.UP) || ay < -0.5 ? 1 : 0);
   gp.reverse = Math.max(val(GP.LT), on(GP.DOWN) || ay > 0.6 ? 1 : 0);
-  gp.brake = on(GP.X) ? 1 : 0;
-  gp.boost = on(GP.Y) || on(GP.LB);
-  gp.drift = on(GP.B) || on(GP.RB);
+  gp.brake = on(F.BOTTOM) ? 1 : 0;
+  gp.boost = on(F.TOP) || on(GP.LB);
+  gp.drift = on(F.RIGHT) || on(GP.RB);
   // fresh presses only
   const pressed = (i) => on(i) && !gp.prev[i];
   if (g.buttons.some((x, i) => x.pressed && !gp.prev[i])) sfx.unlock();
   if (pressed(GP.START)) pressStart();
-  else if ([GP.A, GP.B, GP.X, GP.Y, GP.RT].some(pressed) && (game.state === 'idle' || (game.state === 'over' && overT > 2.5))) startRound();
+  else if ([F.BOTTOM, F.RIGHT, F.LEFT, F.TOP, GP.RT].some(pressed) && (game.state === 'idle' || (game.state === 'over' && overT > 2.5))) startRound();
   if (pressed(GP.L3) || pressed(GP.R3)) doHonk();
   if (pressed(GP.BACK) && (paused || game.state === 'over')) toLobby();
   gp.prev = g.buttons.map((x) => x.pressed);
