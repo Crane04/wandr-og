@@ -568,7 +568,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 'escape') { toLobby(); return; }
   if (k === 'enter') {
     e.preventDefault(); // Enter is the game's key; it must not also click whichever button has focus
-    if (phase === 'lobby') startMatch(phones[1] ? 'vs' : 'cpu');
+    if (phase === 'lobby') startMatch(joined(2) ? 'vs' : 'cpu');
     else if (phase === 'over' && koInfo?.matchWon) { if (!run) startMatch(mode); else if (koInfo.shown) resultNext(); }
     else if (phase === 'fight') setPaused(!paused);
     return;
@@ -606,10 +606,11 @@ const flick = [false, false, false];
 let ws = null;
 function slotUI() {
   const s1 = $('#slot1'), s2 = $('#slot2');
-  s1.classList.toggle('in', phones[1]);
-  s2.classList.toggle('in', phones[2]);
-  s1.querySelector('p').textContent = phones[1] ? 'phone connected' : 'waiting for a phone (or use keyboard)';
-  s2.querySelector('p').textContent = phones[2] ? 'phone connected' : 'waiting for a phone (or fight the CPU)';
+  const what = (n) => (phones[n] ? 'phone connected' : padOf(n) != null ? 'controller connected' : null);
+  s1.classList.toggle('in', joined(1));
+  s2.classList.toggle('in', joined(2));
+  s1.querySelector('p').textContent = what(1) || 'waiting for a phone or controller (or use keyboard)';
+  s2.querySelector('p').textContent = what(2) || 'waiting for a phone or controller (or fight the CPU)';
 }
 const gameParams = new URLSearchParams(location.search);
 let gameId = (gameParams.get('id') || localStorage.getItem('fightGameId') || '').toUpperCase();
@@ -636,50 +637,120 @@ function connect() {
         $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
       } catch (err) { $('#qr').textContent = ''; }
     } else if (m.type === 'player-joined') {
-      phones[m.player] = true; slotUI();
+      phones[m.player] = true; padMakeRoom(m.player); slotUI();
       sendPhone(m.player - 1, { type: 'meter', ready: false });
     } else if (m.type === 'player-left') {
       phones[m.player] = false; slotUI();
       const f = fighters[m.player - 1];
       f.setAxis('pad', 0, 0); f.setBlock('pad', false);
     } else if (m.type === 'input') {
-      const f = fighters[m.player - 1];
-      if (!f) return;
-      // either phone can pause, even a second phone sitting out a CPU match
-      if (m.action === 'start' && m.state === 'down' && phase === 'fight') { setPaused(!paused); return; }
-      // paused: ○ quits to the lobby, and in training △ changes what the dummy does
-      if (paused && phase === 'fight' && m.state === 'down') {
-        if (m.action === 'block') { toLobby(); return; }
-        if (m.action === 'special' && mode === 'training') { nextDummy(); return; }
-      }
-      if (phase === 'over' && run && koInfo?.shown && m.state === 'down' && m.action) {
-        if (m.action === 'block') toLobby(); else resultNext();
-        return;
-      }
-      if (m.player === 2 && cpuControlled() && phase !== 'lobby') return;
-      if (m.joystick) {
-        if (phase === 'lobby') {
-          const x = m.joystick.x || 0;
-          if (Math.abs(x) > 0.6 && !flick[m.player]) { flick[m.player] = true; cycle(m.player - 1, x > 0 ? 1 : -1); }
-          else if (Math.abs(x) < 0.3) flick[m.player] = false;
-        }
-        f.setAxis('pad', m.joystick.x || 0, m.joystick.y || 0);
-      }
-      if (m.action) {
-        if (m.action === 'block') {
-          f.setBlock('pad', m.state === 'down');
-          if (phase === 'lobby' && m.state === 'down') nextDifficulty(); // ○ in the lobby cycles it
-        }
-        else if (m.state === 'down') {
-          if (phase === 'fight') { if (!paused) f.press(m.action); }
-          else if (phase === 'over' && koInfo?.matchWon && !run) startMatch(mode);
-          else if (phase === 'lobby') startMatch(phones[1] && phones[2] ? 'vs' : 'cpu');
-        }
-      }
+      onInput(m);
     }
   };
 }
 connect();
+
+// ---------------------------------------------------------------- physical controllers (Xbox / PlayStation / generic)
+// A controller plugged into this machine plays exactly like a phone: it claims the first player slot no phone
+// or other controller holds, and its presses go through onInput as the same messages a phone sends.
+// Face buttons by position, as on the phone: □ punch, × kick, ○ block (hold), △ special. RB/R1 also blocks,
+// left stick or d-pad moves (stick pushed all the way runs), START pauses.
+// Only a pad the browser recognises (mapping 'standard') reports face buttons in the W3C bottom/right/left/top
+// order 0/1/2/3; many PS-layout pads (DualShock clones) fall back to raw HID order [△, ○, ×, □].
+const FACE_STD = { kick: 0, block: 1, punch: 2, special: 3 }, FACE_RAW = { kick: 2, block: 1, punch: 3, special: 0 };
+const GP_RB = 5, GP_RT = 7, GP_START = 9, GP_UP = 12, GP_DOWN = 13, GP_LEFT = 14, GP_RIGHT = 15;
+const padSlot = {};   // gamepad.index -> player number (1 or 2)
+const padPrev = {};   // gamepad.index -> { action: held } from the last poll, for press / release edges
+const padOf = (n) => { for (const k in padSlot) if (padSlot[k] === n) return +k; return null; };
+const joined = (n) => phones[n] || padOf(n) != null;
+function claimSlot(idx) {
+  if (padSlot[idx] != null) return padSlot[idx];
+  for (const n of [1, 2]) if (!joined(n)) { padSlot[idx] = n; padPrev[idx] = null; slotUI(); return n; }
+  return null;
+}
+function releasePad(idx) {
+  const n = padSlot[idx];
+  if (n == null) return;
+  delete padSlot[idx]; delete padPrev[idx];
+  const f = fighters[n - 1];
+  if (!phones[n]) { f.setAxis('pad', 0, 0); f.setBlock('pad', false); }
+  slotUI();
+}
+// a phone joined the slot a controller was using: the controller moves to the other slot, or sits out
+function padMakeRoom(n) {
+  const idx = padOf(n);
+  if (idx == null) return;
+  delete padSlot[idx];
+  claimSlot(idx);
+}
+window.addEventListener('gamepadconnected', (e) => claimSlot(e.gamepad.index));
+window.addEventListener('gamepaddisconnected', (e) => releasePad(e.gamepad.index));
+function pollGamepads() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const g of pads) {
+    if (!g || !g.connected) continue;
+    const player = claimSlot(g.index);
+    if (player == null) continue;
+    const on = (i) => !!g.buttons[i]?.pressed;
+    const F = g.mapping === 'standard' ? FACE_STD : FACE_RAW;
+    const held = {
+      punch: on(F.punch), kick: on(F.kick), special: on(F.special),
+      block: on(F.block) || on(GP_RB) || on(GP_RT), start: on(GP_START),
+    };
+    const prev = padPrev[g.index];
+    padPrev[g.index] = held;
+    // stick: analog like the phone's (pushed all the way runs); d-pad walks
+    const dz = (v) => (Math.abs(v) < 0.2 ? 0 : Math.sign(v) * Math.min(1, (Math.abs(v) - 0.2) / 0.7));
+    const dx = (on(GP_RIGHT) ? 1 : 0) - (on(GP_LEFT) ? 1 : 0), dy = (on(GP_DOWN) ? 1 : 0) - (on(GP_UP) ? 1 : 0);
+    const x = dx ? dx * WALK_AXIS : dz(g.axes[0] || 0), y = dy || dz(g.axes[1] || 0);
+    if (detailsFor !== null) {   // the details card is open: any face button or START closes it
+      if (prev && Object.keys(held).some((a) => held[a] && !prev[a])) hideDetails();
+      continue;
+    }
+    onInput({ player, joystick: { x, y } });
+    if (!prev) continue;   // first poll for this pad: buttons already down don't count as presses
+    for (const a of ['start', 'punch', 'kick', 'special', 'block']) {
+      if (held[a] !== prev[a]) onInput({ player, action: a, state: held[a] ? 'down' : 'up' });
+    }
+  }
+}
+
+// one input message, from a phone over the socket or from a controller plugged into this machine
+function onInput(m) {
+  const f = fighters[m.player - 1];
+  if (!f) return;
+  // either phone can pause, even a second phone sitting out a CPU match
+  if (m.action === 'start' && m.state === 'down' && phase === 'fight') { setPaused(!paused); return; }
+  // paused: ○ quits to the lobby, and in training △ changes what the dummy does
+  if (paused && phase === 'fight' && m.state === 'down') {
+    if (m.action === 'block') { toLobby(); return; }
+    if (m.action === 'special' && mode === 'training') { nextDummy(); return; }
+  }
+  if (phase === 'over' && run && koInfo?.shown && m.state === 'down' && m.action) {
+    if (m.action === 'block') toLobby(); else resultNext();
+    return;
+  }
+  if (m.player === 2 && cpuControlled() && phase !== 'lobby') return;
+  if (m.joystick) {
+    if (phase === 'lobby') {
+      const x = m.joystick.x || 0;
+      if (Math.abs(x) > 0.6 && !flick[m.player]) { flick[m.player] = true; cycle(m.player - 1, x > 0 ? 1 : -1); }
+      else if (Math.abs(x) < 0.3) flick[m.player] = false;
+    }
+    f.setAxis('pad', m.joystick.x || 0, m.joystick.y || 0);
+  }
+  if (m.action) {
+    if (m.action === 'block') {
+      f.setBlock('pad', m.state === 'down');
+      if (phase === 'lobby' && m.state === 'down') nextDifficulty(); // ○ in the lobby cycles it
+    }
+    else if (m.state === 'down') {
+      if (phase === 'fight') { if (!paused) f.press(m.action); }
+      else if (phase === 'over' && koInfo?.matchWon && !run) startMatch(mode);
+      else if (phase === 'lobby') startMatch(joined(1) && joined(2) ? 'vs' : 'cpu');
+    }
+  }
+}
 $('#btnCpu').onclick = () => startMatch('cpu');
 $('#btnVs').onclick = () => startMatch('vs');
 // a clicked button keeps focus, so Enter or Space would press it again later
@@ -757,6 +828,7 @@ function frame(now) {
   clockT += real;
 
   pollKeyboard();
+  pollGamepads();
 
   if (paused) {
     // the whole fight holds still, including the round timer and anything in the air
