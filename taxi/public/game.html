@@ -517,8 +517,18 @@
         color: #ffd7a0;
         text-shadow: 0 1px 4px #000;
       }
-      #phoneState.ok {
+      #phoneState.ok,
+      #padState.ok {
         color: #9af0b4;
+      }
+      #phoneState:has(+ #padState) {
+        margin-bottom: 2px;
+      }
+      #padState {
+        margin: 0 0 20px;
+        font-size: 13px;
+        color: #c9d2e6;
+        text-shadow: 0 1px 4px #000;
       }
       button {
         pointer-events: auto;
@@ -603,7 +613,7 @@
       </div>
     </div>
     <div id="center"></div>
-    <div id="paused"><b>PAUSED</b><span>press START on the phone (or P) to drive on</span></div>
+    <div id="paused"><b>PAUSED</b><span>press START on the phone or controller (or P) to drive on</span></div>
     <div id="flash"></div>
 
     <div id="results">
@@ -612,7 +622,7 @@
         <div id="resMoney">$0</div>
         <div id="resRank">LEARNER</div>
         <div id="resStats"></div>
-        <div class="hint">PRESS ENTER OR ANY BUTTON ON YOUR PHONE</div>
+        <div class="hint">PRESS ENTER OR ANY BUTTON ON YOUR PHONE OR CONTROLLER</div>
       </div>
     </div>
 
@@ -629,6 +639,7 @@
           </div>
         </div>
         <div id="phoneState">waiting for a phone (or use keyboard)</div>
+        <div id="padState">got a game controller? plug it in and press a button</div>
         <button id="btnStart">START SHIFT</button>
         <div class="keys">
           Pick up fares, drive them across the city, earn tips for near misses,
@@ -638,7 +649,10 @@
           (<span id="musicState">on</span>) &nbsp; <b>ENTER</b> start<br />
           Phone: <b>stick</b> steers (forward to drive, back to reverse) &nbsp; <b>□</b> gas
           &nbsp; <b>×</b> brake &nbsp; <b>○</b> drift &nbsp; <b>△</b> nitro
-          &nbsp; <b>tap the pad</b> honk
+          &nbsp; <b>tap the pad</b> honk<br />
+          Controller: <b>left stick</b> / <b>d-pad</b> steers &nbsp; <b>RT</b> gas &nbsp; <b>LT</b> reverse
+          &nbsp; <b>A/×</b> brake &nbsp; <b>B/○ RB</b> drift &nbsp; <b>Y/△ LB</b> nitro
+          &nbsp; <b>stick click</b> honk &nbsp; <b>START</b> start / pause
         </div>
         <div class="credits">Cab model: "Ford Mondeo TAXI" by TSB3DMODELS (Sketchfab), CC BY-NC 4.0</div>
       </div>

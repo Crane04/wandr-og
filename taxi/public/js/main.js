@@ -316,15 +316,64 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener('pointerdown', () => sfx.unlock());
 
+// ---------------------------------------------------------------- physical gamepad (Xbox / PlayStation / any "standard" pad)
+// Mirrors the phone: left stick (or d-pad) steers, stick forward drives, stick back reverses;
+// RT gas and LT reverse are analog; A/× brake, B/○ drift, X/□ gas, Y/△ nitro, RB drift, LB nitro,
+// stick clicks honk, START starts / pauses, BACK/SELECT returns to the lobby when paused or after a shift.
+const GP = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const gp = { steer: 0, gas: 0, brake: 0, reverse: 0, boost: false, drift: false, prev: [], index: null };
+function clearGp() { Object.assign(gp, { steer: 0, gas: 0, brake: 0, reverse: 0, boost: false, drift: false }); }
+function setPadState() {
+  const s = $('#padState');
+  s.textContent = gp.index != null ? 'controller connected' : 'got a game controller? plug it in and press a button';
+  s.classList.toggle('ok', gp.index != null);
+}
+window.addEventListener('gamepadconnected', (e) => { if (gp.index == null) { gp.index = e.gamepad.index; gp.prev = []; } setPadState(); });
+window.addEventListener('gamepaddisconnected', (e) => {
+  if (gp.index === e.gamepad.index) { gp.index = null; gp.prev = []; clearGp(); }
+  setPadState();
+});
+function pollGamepad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let g = gp.index != null ? pads[gp.index] : null;
+  if (!g) {   // some browsers only expose a pad once a button is pressed, without firing the connected event
+    g = [...pads].find((p) => p && p.connected) || null;
+    if (!g) return;
+    gp.index = g.index; gp.prev = g.buttons.map((x) => x.pressed); setPadState();
+  }
+  const btn = (i) => g.buttons[i] || { pressed: false, value: 0 };
+  const on = (i) => btn(i).pressed;
+  const val = (i) => (btn(i).value > 0.06 ? btn(i).value : on(i) ? 1 : 0);   // analog triggers
+  const ax = g.axes[0] || 0, ay = g.axes[1] || 0;
+  const dx = (on(GP.RIGHT) ? 1 : 0) - (on(GP.LEFT) ? 1 : 0);
+  const sx = Math.abs(ax) < 0.15 ? 0 : Math.sign(ax) * Math.min(1, (Math.abs(ax) - 0.15) / 0.75);
+  gp.steer = dx || sx;
+  gp.gas = Math.max(val(GP.RT), on(GP.X) || on(GP.UP) || ay < -0.5 ? 1 : 0);
+  gp.reverse = Math.max(val(GP.LT), on(GP.DOWN) || ay > 0.6 ? 1 : 0);
+  gp.brake = on(GP.A) ? 1 : 0;
+  gp.boost = on(GP.Y) || on(GP.LB);
+  gp.drift = on(GP.B) || on(GP.RB);
+  // fresh presses only
+  const pressed = (i) => on(i) && !gp.prev[i];
+  if (g.buttons.some((x, i) => x.pressed && !gp.prev[i])) sfx.unlock();
+  if (pressed(GP.START)) pressStart();
+  else if ([GP.A, GP.B, GP.X, GP.Y, GP.RT].some(pressed) && (game.state === 'idle' || (game.state === 'over' && overT > 2.5))) startRound();
+  if (pressed(GP.L3) || pressed(GP.R3)) doHonk();
+  if (pressed(GP.BACK) && (paused || game.state === 'over')) toLobby();
+  gp.prev = g.buttons.map((x) => x.pressed);
+  if (paused) clearGp();
+}
+
 function pollInput() {
+  pollGamepad();
   const kx = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
-  input.steer = Math.abs(pad.steer) > Math.abs(kx) ? pad.steer : kx;
-  input.gas = keys.has('w') || keys.has('arrowup') || pad.gas || pad.stickGas ? 1 : 0;
-  input.brake = pad.brake ? 1 : 0;                                                     // phone ×: stop, never reverse
-  input.reverse = keys.has('s') || keys.has('arrowdown') || pad.stickReverse ? 1 : 0;  // stick back / S: brake, then back up
-  input.boost = keys.has('shift') || pad.boost;
+  input.steer = [pad.steer, gp.steer].reduce((a, s) => (Math.abs(s) > Math.abs(a) ? s : a), kx);
+  input.gas = Math.max(keys.has('w') || keys.has('arrowup') || pad.gas || pad.stickGas ? 1 : 0, gp.gas);
+  input.brake = Math.max(pad.brake ? 1 : 0, gp.brake);                                 // phone ×: stop, never reverse
+  input.reverse = Math.max(keys.has('s') || keys.has('arrowdown') || pad.stickReverse ? 1 : 0, gp.reverse);  // stick back / S: brake, then back up
+  input.boost = keys.has('shift') || pad.boost || gp.boost;
   if (input.boost) input.gas = 1;   // △ held with an empty tank still drives (engine sound and all)
-  input.drift = keys.has(' ') || pad.drift;
+  input.drift = keys.has(' ') || pad.drift || gp.drift;
   // the cab waits, stopped, while a rider is getting in
   // the cab stands still while a rider climbs in or steps out; otherwise it creeps when nothing is pressed
   input.hold = movers.some((m) => m.kind === 'in' || m.kind === 'hop' || (m.kind === 'out' && (m.phase === 'door' || m.phase === 'step')));
